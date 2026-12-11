@@ -1,1 +1,271 @@
 
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRT AI TRADER PRO V2</title>
+<script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+body{margin:0;background:#080d18;color:#fff;font-family:Arial,sans-serif;padding:15px}
+h1{color:#e8b84d;text-align:center}
+.card{background:#111a2b;padding:16px;border-radius:14px;margin:12px 0;border:1px solid #263650}
+.price{font-size:28px;color:#e8b84d}
+.signal{font-size:30px;font-weight:bold;color:#f3bd57}
+.buy{color:#19c37d}.sell{color:#ff647c}
+button,select{padding:12px;border:0;border-radius:8px;margin:5px;background:#e8b84d;font-weight:bold}
+#chart{height:350px}
+table{width:100%;line-height:2}
+small{color:#9aabc4}
+</style>
+</head>
+<body>
+
+<h1>CRT AI TRADER PRO</h1>
+<p style="text-align:center">XAUUSD | LIVE CRT SCANNER</p>
+
+<div class="card">
+<small>LIVE XAUUSD PRICE</small>
+<div class="price" id="price">Loading...</div>
+<small id="status">Connecting API...</small>
+</div>
+
+<div class="card">
+<h3>MARKET CHART</h3>
+<select id="tf">
+<option value="5">M5</option>
+<option value="15">M15</option>
+<option value="60">H1</option>
+</select>
+<div id="chart"></div>
+</div>
+
+<div class="card">
+<h3>CRT SIGNAL</h3>
+<div id="signal" class="signal">WAIT</div>
+<p id="reason">Waiting for confirmation...</p>
+<hr>
+<table>
+<tr><td>Liquidity Sweep</td><td id="sweep">-</td></tr>
+<tr><td>MSS / CHoCH</td><td id="mss">-</td></tr>
+<tr><td>FVG</td><td id="fvg">-</td></tr>
+<tr><td>M15 Bias</td><td id="bias">-</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h3>TRADE PLAN</h3>
+<table>
+<tr><td>Entry</td><td id="entry">-</td></tr>
+<tr><td>Stop Loss</td><td id="sl">-</td></tr>
+<tr><td>Take Profit 1</td><td id="tp1">-</td></tr>
+<tr><td>Take Profit 2</td><td id="tp2">-</td></tr>
+</table>
+<button onclick="refresh()">REFRESH SIGNAL</button>
+</div>
+
+<script>
+const API="https://biquote.io/api";
+let candles5=[],candles15=[],quote=null;
+let chart,series;
+
+function initChart(){
+ chart=LightweightCharts.createChart(
+ document.getElementById("chart"),{
+  width:document.getElementById("chart").clientWidth,
+  height:350,
+  layout:{background:{color:"#080d18"},
+  textColor:"#ddd"},
+  grid:{vertLines:{color:"#172238"},
+  horzLines:{color:"#172238"}}
+ });
+ series=chart.addSeries(
+ LightweightCharts.CandlestickSeries,{
+  upColor:"#19c37d",
+  downColor:"#ff647c",
+  borderVisible:false,
+  wickUpColor:"#19c37d",
+  wickDownColor:"#ff647c"
+ });
+}
+initChart();
+
+async function getData(url){
+ const r=await fetch(url,{cache:"no-store"});
+ if(!r.ok)throw Error("API Error "+r.status);
+ return r.json();
+}
+
+async function getQuote(){
+ quote=await getData(API+"/XAUUSD?allowStale=true");
+ document.getElementById("price").textContent=
+ Number(quote.mid).toFixed(2);
+ document.getElementById("status").textContent=
+ quote.stale?"STALE DATA":"DATA CONNECTED";
+}
+
+async function getCandles(tf){
+ const d=await getData(
+ API+"/XAUUSD/ohlc?interval="+tf+"m&limit=288"
+ );
+ return d.bars
+ .filter(x=>!x.isOpen)
+ .map(x=>({
+  time:Math.floor(new Date(x.openTime).getTime()/1000),
+  open:+x.open,high:+x.high,
+  low:+x.low,close:+x.close
+ }));
+}
+
+function ema(values,p){
+ if(values.length<p)return NaN;
+ let k=2/(p+1);
+ let v=values.slice(0,p).reduce((a,b)=>a+b,0)/p;
+ for(let i=p;i<values.length;i++)
+ v=values[i]*k+v*(1-k);
+ return v;
+}
+
+function analyze(){
+ if(candles5.length<35||candles15.length<55)return;
+
+ const c=candles5,m=candles15;
+ const n=c.length,last=c[n-1];
+ const closes=m.map(x=>x.close);
+ const e20=ema(closes,20);
+ const e50=ema(closes,50);
+
+ const bullish=e20>e50&&closes.at(-1)>e20;
+ const bearish=e20<e50&&closes.at(-1)<e20;
+
+ let buy=false,sell=false;
+ let sweep="NO",mss="NO",fvg="NO";
+
+ // Sweep -> MSS -> FVG -> Retest
+ for(let i=Math.max(12,n-14);i<n-3;i++){
+  const range=c.slice(i-12,i);
+  const high=Math.max(...range.map(x=>x.high));
+  const low=Math.min(...range.map(x=>x.low));
+  const sw=c[i];
+
+  const lowSweep=sw.low<low&&sw.close>low;
+  const highSweep=sw.high>high&&sw.close<high;
+
+  if(!lowSweep&&!highSweep)continue;
+
+  for(let j=i+1;j<n-2;j++){
+   const structure=c.slice(Math.max(i+1,j-5),j);
+   const bullMss=lowSweep&&
+    sw.close<Math.max(...structure.map(x=>x.high))&&
+    c[j].close>Math.max(...structure.map(x=>x.high));
+   const bearMss=highSweep&&
+    sw.close>Math.min(...structure.map(x=>x.low))&&
+    c[j].close<Math.min(...structure.map(x=>x.low));
+
+   if(!bullMss&&!bearMss)continue;
+
+   for(let k=j+1;k<n-1;k++){
+    const a=c[k-2],z=c[k];
+
+    if(bullMss&&z.low>a.high){
+     const gapHigh=z.low;
+     if(last.low<=gapHigh&&
+        last.close>gapHigh&&last.close>last.open){
+       buy=true;sweep="LOW SWEEP";
+       mss="BULLISH";fvg="BULL FVG";
+     }
+    }
+
+    if(bearMss&&z.high<a.low){
+     const gapLow=z.high;
+     if(last.high>=gapLow&&
+        last.close<gapLow&&last.close<last.open){
+       sell=true;sweep="HIGH SWEEP";
+       mss="BEARISH";fvg="BEAR FVG";
+     }
+    }
+   }
+  }
+ }
+
+ const fresh=quote&&!quote.stale&&
+ Number(quote.quoteAgeSeconds)<=180;
+
+ let direction="WAIT",entry=0,sl=0,tp1=0,tp2=0;
+
+ if(fresh&&buy&&bullish&&!sell){
+  direction="BUY";
+  entry=last.close;
+  sl=last.low-0.5;
+  let risk=entry-sl;
+  tp1=entry+risk*2;
+  tp2=entry+risk*3;
+ }else if(fresh&&sell&&bearish&&!buy){
+  direction="SELL";
+  entry=last.close;
+  sl=last.high+0.5;
+  let risk=sl-entry;
+  tp1=entry-risk*2;
+  tp2=entry-risk*3;
+ }
+
+ const el=document.getElementById("signal");
+ el.textContent=direction;
+ el.className="signal "+direction.toLowerCase();
+
+ document.getElementById("reason").textContent=
+ direction==="WAIT"?
+ "No complete CRT confirmation. Wait.":
+ "CRT confirmation detected. Verify before entry.";
+
+ document.getElementById("sweep").textContent=sweep;
+ document.getElementById("mss").textContent=mss;
+ document.getElementById("fvg").textContent=fvg;
+ document.getElementById("bias").textContent=
+ bullish?"BULLISH":bearish?"BEARISH":"NEUTRAL";
+
+ document.getElementById("entry").textContent=
+ entry?entry.toFixed(2):"-";
+ document.getElementById("sl").textContent=
+ sl?sl.toFixed(2):"-";
+ document.getElementById("tp1").textContent=
+ tp1?tp1.toFixed(2):"-";
+ document.getElementById("tp2").textContent=
+ tp2?tp2.toFixed(2):"-";
+}
+
+async function refresh(){
+ try{
+  await getQuote();
+  candles5=await getCandles(5);
+  candles15=await getCandles(15);
+
+  series.setData(candles5);
+
+  chart.timeScale().fitContent();
+  analyze();
+ }catch(e){
+  document.getElementById("status").textContent=
+  "DATA ERROR: "+e.message;
+ }
+}
+
+document.getElementById("tf").onchange=async function(){
+ try{
+  const data=await getCandles(this.value);
+  series.setData(data);
+  chart.timeScale().fitContent();
+ }catch(e){}
+};
+
+window.addEventListener("resize",()=>{
+ chart.applyOptions({
+  width:document.getElementById("chart").clientWidth
+ });
+});
+
+refresh();
+setInterval(refresh,30000);
+</script>
+</body>
+</html>
