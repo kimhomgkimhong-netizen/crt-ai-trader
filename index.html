@@ -5,8 +5,22 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CRT AI TRADER PRO V2</title>
-<script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
-<style>
+
+<div class="card">
+<h3>TRADINGVIEW XAUUSD CHART</h3>
+
+<select id="tf" onchange="changeTF()">
+<option value="5">M5</option>
+<option value="15">M15</option>
+<option value="60">H1</option>
+<option value="240">H4</option>
+</select>
+
+<div id="tv_chart" style="height:450px;width:100%">
+<div id="tradingview_widget" style="height:100%;width:100%"></div>
+</div>
+</div>
+
 body{margin:0;background:#080d18;color:#fff;font-family:Arial,sans-serif;padding:15px}
 h1{color:#e8b84d;text-align:center}
 .card{background:#111a2b;padding:16px;border-radius:14px;margin:12px 0;border:1px solid #263650}
@@ -69,26 +83,38 @@ const API="https://biquote.io/api";
 let candles5=[],candles15=[],quote=null;
 let chart,series;
 
-function initChart(){
- chart=LightweightCharts.createChart(
- document.getElementById("chart"),{
-  width:document.getElementById("chart").clientWidth,
-  height:350,
-  layout:{background:{color:"#080d18"},
-  textColor:"#ddd"},
-  grid:{vertLines:{color:"#172238"},
-  horzLines:{color:"#172238"}}
+
+function loadTradingView(){
+ const box=document.getElementById("tradingview_widget");
+ box.innerHTML="";
+
+ const script=document.createElement("script");
+ script.src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js";
+ script.async=true;
+
+ script.innerHTML=JSON.stringify({
+  autosize:true,
+  symbol:"OANDA:XAUUSD",
+  interval:document.getElementById("tf").value,
+  timezone:"Asia/Bangkok",
+  theme:"dark",
+  style:"1",
+  locale:"en",
+  allow_symbol_change:true,
+  hide_side_toolbar:false,
+  calendar:false,
+  support_host:"https://www.tradingview.com"
  });
- series=chart.addSeries(
- LightweightCharts.CandlestickSeries,{
-  upColor:"#19c37d",
-  downColor:"#ff647c",
-  borderVisible:false,
-  wickUpColor:"#19c37d",
-  wickDownColor:"#ff647c"
- });
+
+ box.appendChild(script);
 }
-initChart();
+
+function changeTF(){
+ loadTradingView();
+}
+
+loadTradingView();
+
 
 async function getData(url){
  const r=await fetch(url,{cache:"no-store"});
